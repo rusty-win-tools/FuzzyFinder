@@ -1,0 +1,26 @@
+[package]
+name = "fuzzyfinder"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata.rusty]
+app = "FuzzyFinder"
+
+[dependencies]
+pulse_ui = { path = "ui" }
+rfd = "0.15"
+globset = "0.4"
+ignore = "0.4"
+nucleo-matcher = { version = "0.3", default-features = false, features = ["unicode-casefold", "unicode-normalization"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell", "Win32_UI_Shell_Common",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 2
+strip = true
