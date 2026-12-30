@@ -36,6 +36,25 @@ Requires Windows 10 or 11 (x64 or ARM64), a graphics driver supporting OpenGL an
 - The in-memory index stops at 500,000 entries or about 96 MiB of relative names, with a depth limit of 96 folders per root. The best 1,000 matches are shown; narrow the query or choose smaller roots if needed. Queries and glob fields are limited to 256 characters each.
 - Preview reads only the selected local file after a short delay, at most 32 KiB plus a truncation check, and displays up to 240 lines of UTF-8 or BOM-marked UTF-16. Binary or unsupported content is not rendered. Disable Preview before adding folders if content is sensitive.
 
+## Worksets and offline guide
+
+Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
+saved worksets and the built-in guide. Press Enter to open the first matching page.
+Choose **Build**, add pages in the order you use them, rearrange the steps and
+save a named workset. Reopen it under **Saved** and choose a step to go there.
+Press **Ctrl+Alt+J** again to pick up at the next step. A step changes the view;
+it never automatically runs a command. Up to 24 worksets are stored locally in
+`worksets.txt` alongside appearance settings.
+
+To reuse inputs, drop them into the app first. **Attach last drop** adds up to
+64 local paths to a draft. Saving records the paths in plain text, not the files
+or unsaved changes. Review the list and use **Open inputs in this view** to send
+it through the normal drop handler. Existing format and item limits still apply.
+Removing a workset never removes source files.
+
+From Hub or a shortcut, `FuzzyFinder.exe --handoff "C:\Example\input"` routes local
+paths through the same import flow at startup. Use supported input types only.
+
 ## Build
 
 Use current stable Rust (MSVC), Visual Studio C++ Build Tools and the Windows SDK including `rc.exe`. From PowerShell in this directory run `cargo test --locked` for synthetic fixture tests, then `.\release.ps1` for the native build and portable archive. For a different target, install its Rust MSVC target and corresponding Visual Studio tools, then pass `-Architecture arm64` or `-Architecture x64` to `.\release.ps1`. Building may require downloading dependencies; running the app does not.
