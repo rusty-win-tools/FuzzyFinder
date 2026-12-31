@@ -6,7 +6,7 @@ Search names and relative paths across local folders. Fuzzy Finder is a native, 
 
 ## Windows downloads
 
-Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+Choose the download that matches **Settings > System > About > System type**. No GitHub account is required.
 
 | Your PC | Installer | Portable |
 | --- | --- | --- |
@@ -17,7 +17,9 @@ Sign in to GitHub with access to this repository. Check **Settings > System > Ab
 - **Portable:** Extract the ZIP to a folder and run `FuzzyFinder.exe`. No setup is required.
 
 The [latest release](https://github.com/rusty-win-tools/FuzzyFinder/releases/latest) includes standalone executables and checksums.
-To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt`.
+To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
+`Get-FileHash .\FuzzyFinder-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
+Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
 
 Requires Windows 10 or 11 (x64 or ARM64), a graphics driver supporting OpenGL and read access to the chosen folders. No administrator rights required.
 
@@ -35,6 +37,25 @@ Requires Windows 10 or 11 (x64 or ARM64), a graphics driver supporting OpenGL an
 - Hidden/dot items and common caches or build directories such as `node_modules`, `target`, `build`, `dist` and `obj` are skipped by default. Local `.gitignore` and `.ignore` rules are read within each root only (UTF-8, up to 64 KiB and 1,024 lines each); no global Git settings are read. A skipped directory is not traversed. Filter globs cannot restore unindexed items.
 - The in-memory index stops at 500,000 entries or about 96 MiB of relative names, with a depth limit of 96 folders per root. The best 1,000 matches are shown; narrow the query or choose smaller roots if needed. Queries and glob fields are limited to 256 characters each.
 - Preview reads only the selected local file after a short delay, at most 32 KiB plus a truncation check, and displays up to 240 lines of UTF-8 or BOM-marked UTF-16. Binary or unsupported content is not rendered. Disable Preview before adding folders if content is sensitive.
+
+## Worksets and offline guide
+
+Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
+saved worksets and the built-in guide. Press Enter to open the first matching page.
+Choose **Build**, add pages in the order you use them, rearrange the steps and
+save a named workset. Reopen it under **Saved** and choose a step to go there.
+Press **Ctrl+Alt+J** again to pick up at the next step. A step changes the view;
+it never automatically runs a command. Up to 24 worksets are stored locally in
+`worksets.txt` alongside appearance settings.
+
+To reuse inputs, drop them into the app first. **Attach last drop** adds up to
+64 local paths to a draft. Saving records the paths in plain text, not the files
+or unsaved changes. Review the list and use **Open inputs in this view** to send
+it through the normal drop handler. Existing format and item limits still apply.
+Removing a workset never removes source files.
+
+From Hub or a shortcut, `FuzzyFinder.exe --handoff "C:\Example\input"` routes local
+paths through the same import flow at startup. Use supported input types only.
 
 ## Build
 
