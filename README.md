@@ -43,6 +43,13 @@ Requires Windows 10 or 11 (x64 or ARM64), a graphics driver supporting OpenGL an
 - The in-memory index stops at 500,000 entries or about 96 MiB of relative names, with a depth limit of 96 folders per root. The best 1,000 matches are shown; narrow the query or choose smaller roots if needed. Queries and glob fields are limited to 256 characters each.
 - Preview reads only the selected local file after a short delay, at most 32 KiB plus a truncation check, and displays up to 240 lines of UTF-8 or BOM-marked UTF-16. Binary or unsupported content is not rendered. Disable Preview before adding folders if content is sensitive.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
