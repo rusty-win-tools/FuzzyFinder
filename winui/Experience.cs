@@ -24,19 +24,28 @@ public sealed partial class MainWindow
     private readonly CheckBox rules = new() { Content = "Use local .gitignore and .ignore", IsChecked = true };
     private readonly TextBlock issues = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly TextBlock scopeSummary = Caption("Choose up to 32 local folders. Nothing is indexed in the background.");
-    private readonly TextBlock status = Caption("Your index stays in memory until you close Fuzzy Finder.");
-    private readonly TextBlock empty = new() { Text = "Add or drop local folders to start", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock status = Caption("The index stays in memory until you close Fuzzy Finder.");
+    private readonly ScrollViewer empty = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid results = new();
+    private readonly Border listing = new() { Style = StyleFor("Card"), Padding = new Thickness(8) };
+    private readonly Border inspector = new() { Style = StyleFor("Card") };
+    private readonly ScrollViewer findView = new();
+    private readonly Grid resultActions = new();
+    private readonly Button scope = new() { Content = "Folders and issues" };
+    private readonly Border noFolders = RustyUi.Empty("\uE8B7", "No search folders", "Add or drop folders to build a local index. Files on disk stay untouched.");
+    private static readonly string[] ScanFields = ["files", "folders", "skipped", "errors"];
+    private readonly TextBlock[] scanCounts = ScanFields.Select(_ => RustyUi.Cell("—", numeric: true)).ToArray();
     private readonly TextBox query = new() { MaxLength = 256, PlaceholderText = "Search names and paths · rpt finds report.txt" };
-    private readonly TextBox include = new() { MaxLength = 256, PlaceholderText = "Include: *.rs;*.toml" };
-    private readonly TextBox exclude = new() { MaxLength = 256, PlaceholderText = "Exclude: **/old/**" };
-    private readonly CheckBox exactCase = new() { Content = "Match case" };
+    private readonly TextBox include = new() { MaxLength = 256, PlaceholderText = "*.rs;*.toml" };
+    private readonly TextBox exclude = new() { MaxLength = 256, PlaceholderText = "**/old/**" };
+    private readonly CheckBox exactCase = new() { Content = "Match case", MinWidth = 0 };
     private readonly ComboBox kind = new() { ItemsSource = new[] { "All items", "Files", "Folders" }, SelectedIndex = 0 };
     private readonly ProgressBar scanning = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed };
     private readonly ToggleSwitch preview = new() { OnContent = "Text preview", OffContent = "Text preview", IsOn = true };
     private readonly TextBlock selectedName = Heading("Select a match");
-    private readonly TextBlock path = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, MaxLines = 4 };
+    private readonly TextBlock path = new() { Style = StyleFor("Caption"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, MaxLines = 3 };
     private readonly TextBlock sample = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = new FontFamily("Consolas") };
-    private readonly TextBlock sampleStatus = Caption("Preview is off. Files are never launched.");
+    private readonly TextBlock sampleStatus = Caption("");
     private readonly Button previous = IconButton("\uE76B", "Previous matches"), next = IconButton("\uE76C", "Next matches");
     private readonly TextBlock pages = Caption("");
     private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(135) };
@@ -46,24 +55,6 @@ public sealed partial class MainWindow
     private int page, pageSize, shown, version, previewVersion;
     private bool reindex, rendering, pinned, changingRoots;
     private Hit? Selected => (matches.SelectedItem as ListViewItem)?.Tag as Hit;
-
-    private static StackPanel Across(params UIElement[] controls)
-    {
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var item in controls) line.Children.Add(item);
-        return line;
-    }
-
-    private static Grid Columns(FrameworkElement left, FrameworkElement right, double share = 1)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(share, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(left);
-        grid.Children.Add(right);
-        return grid;
-    }
 
     private static Grid Rows(int fill, params FrameworkElement[] controls)
     {
@@ -90,51 +81,18 @@ public sealed partial class MainWindow
         previous.IsEnabled = next.IsEnabled = false;
         previous.Click += async (_, _) => await GuardAsync(() => Update("poll", page - 1));
         next.Click += async (_, _) => await GuardAsync(() => Update("poll", page + 1));
-        var fields = Row(new FontIcon { Glyph = "\uE721", FontSize = 18 }, query, Across(kind, exactCase));
         AutomationProperties.SetName(preview, "Text preview");
-        var filters = Row(new Grid(), Columns(include, exclude), preview);
-        var details = Card(Rows(3, selectedName, path, sampleStatus, new ScrollViewer { Content = sample }));
-        var listing = Card(new Grid { Children = { matches, empty } });
-        var split = Columns(listing, details, 1.65);
-        var results = Row(Across(previous, pages, next), new Grid(),
-            Across(ActionButton("Reveal in Explorer", Reveal, true), ActionButton("Copy full path", CopyPath)));
-        var scope = ActionButton("Folders and issues", () => { GoTo(1); return Task.CompletedTask; });
-        var find = Rows(4, fields, filters, Row(new Grid(), status, scope), scanning, split, results);
+        ToolTipService.SetToolTip(preview, "Read a text sample of the selected file (F4)");
+        BuildFind();
         HookDrop(Root);
-        AddPage("Find", "\uE721", find, () =>
+        AddPage("Find", "\uE721", findView, () =>
         {
             query.Focus(FocusState.Programmatic);
             SelectMatch();
             return Task.CompletedTask;
-        }, Across(ScanActions(), ActionButton("Clear filters", Reset)));
-        var options = new StackPanel
-        {
-            Spacing = 9, Children =
-            {
-                Heading("Index rules"), hidden, skipBuild, rules,
-                new TextBlock { Text = "Choose Rescan (F5) to apply changes. Shares, shortcuts, links and offline or system items are always skipped.", TextWrapping = TextWrapping.Wrap },
-                Heading("Scan issues"), issues
-            }
-        };
-        var manage = Rows(1, scopeSummary, Columns(Card(Rows(1, Heading("Local folders"), folderList,
-            Across(ActionButton("Remove", Remove), ActionButton("Clear list", ClearFolders)))), Card(new ScrollViewer { Content = options })));
-        AddPage("Folders", "\uE8B7", manage, PausePreview, ScanActions());
-        var keys = new StackPanel { Spacing = 12 };
-        void Shortcut(string label, string action) => keys.Children.Add(Row(new TextBlock { Text = label, Width = 155 },
-            new TextBlock { Text = action, TextWrapping = TextWrapping.Wrap }, new Grid()));
-        keys.Children.Add(Heading("Keyboard"));
-        Shortcut("Ctrl+O · F5", "Add one or more local folders · Rebuild the index");
-        Shortcut("Ctrl+F · Esc", "Focus the query · Return to Find or clear filters");
-        Shortcut("↑ ↓ · PgUp PgDn", "Move the selection by one or six matches across pages");
-        Shortcut("Ctrl+Home · End", "Jump to the first or last ranked match");
-        Shortcut("Enter", "Select in Explorer without opening the file");
-        Shortcut("Ctrl+Shift+C · F4", "Copy full path · Toggle read-only text preview");
-        keys.Children.Add(Heading("Search by name or path"));
-        keys.Children.Add(new TextBlock { Text = "Type letters in order: rpt can match report.txt. Exact names rank above fuzzy names and paths. Underlines mark matched characters. #2 refers to the second folder.", TextWrapping = TextWrapping.Wrap });
-        keys.Children.Add(new TextBlock { Text = "Separate globs with ;. Names match at any depth. Use src/** for a subtree and **/old/** to omit nested paths. Exclusion wins. Rules cannot restore skipped entries.", TextWrapping = TextWrapping.Wrap });
-        keys.Children.Add(Heading("Local limits"));
-        keys.Children.Add(new TextBlock { Text = "32 local folders · 500,000 entries or 96 MiB of relative names · top 1,000 results. Preview reads up to 32 KiB and displays at most 240 lines. Disable it before adding sensitive folders.", TextWrapping = TextWrapping.Wrap });
-        AddPage("Shortcuts", "\uE897", Card(new ScrollViewer { Content = keys }), PausePreview);
+        }, RustyUi.Toolbar(ScanActions(), ActionButton("Clear filters", Reset)));
+        AddPage("Folders", "\uE8B7", BuildFolders(), PausePreview, ScanActions());
+        AddPage("Shortcuts", "\uE897", BuildShortcuts(), PausePreview);
         foreach (var input in new[] { query, include, exclude }) input.TextChanged += (_, _) => Schedule();
         exactCase.Click += (_, _) => Schedule();
         kind.SelectionChanged += (_, _) => Schedule();
@@ -144,12 +102,7 @@ public sealed partial class MainWindow
             pinned = Selected != null;
             SelectMatch();
         };
-        preview.Toggled += (_, _) =>
-        {
-            details.Visibility = ShowIf(preview.IsOn);
-            Grid.SetColumnSpan(listing, preview.IsOn ? 1 : 2);
-            SelectMatch();
-        };
+        preview.Toggled += (_, _) => SelectMatch();
         query.PreviewKeyDown += NavigateResults;
         matches.PreviewKeyDown += NavigateResults;
         debounce.Tick += async (_, _) => { debounce.Stop(); await GuardAsync(() => Update("find")); };
@@ -168,7 +121,129 @@ public sealed partial class MainWindow
         });
     }
 
-    private StackPanel ScanActions()
+    private void BuildFind()
+    {
+        static Grid GlobField(string label, TextBox field)
+        {
+            var line = RustyUi.Cells((RustyUi.Cell(label, muted: true), 1), (field, 1));
+            line.ColumnDefinitions[0].Width = GridLength.Auto;
+            return line;
+        }
+        var fields = Row(new FontIcon { Glyph = "\uE721", FontSize = 17 }, query, RustyUi.Toolbar(kind, exactCase));
+        var filters = RustyUi.Pair(GlobField("Include", include), GlobField("Exclude", exclude), 520);
+        scope.Click += (_, _) => GoTo(1);
+        status.VerticalAlignment = VerticalAlignment.Center;
+        var indicators = Row(preview, status, scope);
+        matches.Header = MatchLine("Rank", RustyUi.Cell("Name and relative path", muted: true), "Root", true);
+        listing.Child = matches;
+        results.Children.Add(listing);
+        results.Children.Add(empty);
+        ShowStart();
+        sampleStatus.TextWrapping = TextWrapping.Wrap;
+        var reader = new ScrollViewer { Content = sample };
+        AutomationProperties.SetName(reader, "Read-only text sample");
+        inspector.Child = Rows(3, selectedName, path, sampleStatus, RustyUi.Inset(reader));
+        var split = RustyUi.Cells((results, 1.36), (inspector, 1));
+        split.RowDefinitions.Add(new RowDefinition());
+        split.RowDefinitions.Add(new RowDefinition());
+        split.RowSpacing = 12;
+        var reveal = ActionButton("Reveal in Explorer", Reveal, true);
+        var copy = ActionButton("Copy full path", CopyPath);
+        ToolTipService.SetToolTip(reveal, "Select in Explorer without opening the file (Enter)");
+        ToolTipService.SetToolTip(copy, "Copy full path (Ctrl+Shift+C)");
+        pages.VerticalAlignment = VerticalAlignment.Center;
+        var actions = RustyUi.Toolbar(reveal, copy);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        var pager = Row(previous, pages, next);
+        pager.HorizontalAlignment = HorizontalAlignment.Left;
+        resultActions.Children.Add(RustyUi.Pair(pager, actions, 550, .8));
+        findView.Content = Rows(4, fields, filters, indicators, scanning, split, resultActions);
+        findView.SizeChanged += (_, _) => FitResults();
+        FitResults();
+    }
+
+    private void FitResults()
+    {
+        bool show = preview.IsOn && Selected != null;
+        bool stacked = show && findView.ActualWidth < 660;
+        inspector.Visibility = ShowIf(show);
+        resultActions.Visibility = ShowIf(matches.Items.Count > 0);
+        Grid.SetColumnSpan(results, stacked || !show ? 2 : 1);
+        Grid.SetRowSpan(results, stacked ? 1 : 2);
+        Grid.SetColumn(inspector, stacked ? 0 : 1);
+        Grid.SetColumnSpan(inspector, stacked ? 2 : 1);
+        Grid.SetRow(inspector, stacked ? 1 : 0);
+        Grid.SetRowSpan(inspector, stacked ? 1 : 2);
+        ((Grid)findView.Content).Height = Math.Max(findView.ActualHeight, stacked ? 690 : 370);
+    }
+
+    private void ShowStart() => ShowEmpty("Add folders to search",
+        "Use Add folders (Ctrl+O) or drop up to 32 local folders. Turn off text preview before adding sensitive folders.");
+
+    private void ShowEmpty(string title, string detail)
+    {
+        listing.Visibility = Visibility.Collapsed;
+        empty.Visibility = Visibility.Visible;
+        if (empty.Tag as string == title + detail) return;
+        empty.Tag = title + detail;
+        empty.Content = RustyUi.Empty("\uE721", title, detail);
+    }
+
+    private ScrollViewer BuildFolders()
+    {
+        var readings = RustyUi.Cells(ScanFields.Select((key, i) =>
+            ((FrameworkElement)Rows(-1, RustyUi.Cell(char.ToUpperInvariant(key[0]) + key[1..], numeric: true, muted: true), scanCounts[i]), 1d)).ToArray());
+        scopeSummary.TextWrapping = TextWrapping.Wrap;
+        var locations = Card(Rows(2, Heading("Local folders"), scopeSummary,
+            new Grid { Children = { folderList, noFolders } }, RustyUi.Toolbar(ActionButton("Remove", Remove),
+            ActionButton("Clear list", ClearFolders)), RustyUi.Inset(readings)));
+        issues.Text = "Add a folder to check for read errors.";
+        var options = Card(new ScrollViewer
+        {
+            Content = Rows(-1, Heading("Index rules"), hidden, skipBuild, rules,
+                Note("Rescan (F5) to apply changes. Shares, shortcuts, links and offline or system items are always skipped."),
+                Heading("Scan issues"), issues)
+        });
+        var view = new ScrollViewer { Content = RustyUi.Pair(locations, options, 680, 1.18) };
+        view.SizeChanged += (_, e) =>
+        {
+            var size = e.NewSize;
+            locations.Height = options.Height = Math.Max(390, size.Width < 680 ? (size.Height - 12) / 2 : size.Height);
+        };
+        return view;
+    }
+
+    private static TextBlock Note(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+
+    private static ScrollViewer BuildShortcuts()
+    {
+        var keys = new StackPanel { Spacing = 12, Children = { Heading("Keyboard") } };
+        void Shortcut(string label, string action)
+        {
+            var row = RustyUi.Cells((RustyUi.Badge(label), 1), (Note(action), 2));
+            row.ColumnDefinitions[0].Width = new GridLength(136);
+            keys.Children.Add(row);
+        }
+        Shortcut("Ctrl+O", "Add local folders");
+        Shortcut("F5", "Rebuild the index");
+        Shortcut("Ctrl+F", "Focus the query");
+        Shortcut("Esc", "Return to Find or clear filters");
+        Shortcut("↑  ↓", "Move one match across pages");
+        Shortcut("PgUp / PgDn", "Move six matches across pages");
+        Shortcut("Ctrl+Home / End", "First or last ranked match");
+        Shortcut("Enter", "Select in Explorer without opening");
+        Shortcut("Ctrl+Shift+C", "Copy the full path");
+        Shortcut("F4", "Toggle read-only text preview");
+        var guide = Rows(-1, Card(Rows(-1, Heading("Search by name or path"),
+            Note("Type letters in order: rpt can match report.txt. Exact names rank above fuzzy names and paths. Underlines mark matched characters. Root #2 is the second folder."),
+            Note("Separate globs with ;. Names match at any depth. Use src/** for a subtree and **/old/** to omit nested paths. Exclusion wins. Rules cannot restore skipped entries."))),
+            Card(Rows(-1, Heading("Local limits"),
+                Note("32 local folders · 500,000 entries or 96 MiB of relative names · top 1,000 results."),
+                Note("Preview reads up to 32 KiB and displays at most 240 lines. Disable it before adding sensitive folders."))));
+        return new ScrollViewer { Content = RustyUi.Pair(Card(keys), guide, 720) };
+    }
+
+    private Panel ScanActions()
     {
         var stop = ActionButton("Stop", Stop);
         var rescan = ActionButton("Rescan", Rebuild);
@@ -176,7 +251,7 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(stop, "Keep results indexed so far");
         stop.Visibility = rescan.Visibility = Visibility.Collapsed;
         scanActions.Add((stop, rescan));
-        return Across(ActionButton("Add folders", Pick, true), stop, rescan);
+        return RustyUi.Toolbar(ActionButton("Add folders", Pick, true), stop, rescan);
     }
 
     private void ShowScanActions(bool scanning)
@@ -267,8 +342,20 @@ public sealed partial class MainWindow
     {
         reindex = true;
         folderList.Items.Clear();
+        noFolders.Visibility = ShowIf(folders.Count == 0);
         for (int i = 0; i < folders.Count; i++)
-            folderList.Items.Add(new TextBlock { Text = $"#{i + 1}   {folders[i]}", TextWrapping = TextWrapping.Wrap });
+        {
+            string folder = folders[i];
+            var root = RustyUi.Cell($"#{i + 1}", numeric: true, muted: true);
+            root.Width = 32;
+            var item = new ListViewItem
+            {
+                Style = StyleFor("ResultItem"),
+                Content = Row(root, Note(folder), new FontIcon { Glyph = "\uE8B7", FontSize = 16 })
+            };
+            AutomationProperties.SetName(item, $"Root {i + 1}, {folder}");
+            folderList.Items.Add(item);
+        }
         return Update("index");
     }
 
@@ -313,8 +400,7 @@ public sealed partial class MainWindow
             if (operation == "index") ShowScanActions(true);
             pinned = false;
             matches.Items.Clear();
-            empty.Text = operation == "index" ? "Reading folders…" : "Searching…";
-            empty.Visibility = Visibility.Visible;
+            ShowEmpty(operation == "index" ? "Reading folders…" : "Searching…", "Results appear as the index is searched.");
             scanning.Visibility = Visibility.Visible;
             previous.IsEnabled = next.IsEnabled = false;
             pages.Text = "";
@@ -337,25 +423,44 @@ public sealed partial class MainWindow
             ShowScanActions(stage == "Scanning");
             if (stage == "Limited") stage = "Index limit reached · narrow your roots";
             if (stage == "Cancelled") stage = "Stopped · partial index";
-            scopeSummary.Text = $"{stage}  ·  {data.GetProperty("files")} files  ·  {data.GetProperty("folders")} folders  ·  {data.GetProperty("skipped")} skipped  ·  {data.GetProperty("errors")} errors";
-            status.Text = $"{data.GetProperty("matches")} matches  ·  {data.GetProperty("searched")} searched  ·  {scopeSummary.Text}";
-            ToolTipService.SetToolTip(status, status.Text);
+            for (int i = 0; i < ScanFields.Length; i++)
+                scanCounts[i].Text = data.GetProperty(ScanFields[i]).GetInt64().ToString("N0");
+            scopeSummary.Text = folders.Count == 0 ? "Choose up to 32 local folders. Nothing is indexed in the background." :
+                $"{folders.Count:N0} of 32 roots   ·   {stage}";
+            string errors = scanCounts[3].Text;
+            scope.Content = data.GetProperty("errors").GetInt64() == 0 ? "Folders and issues" : $"Folders · {errors} errors";
+            int count = data.GetProperty("matches").GetInt32();
+            int searched = data.GetProperty("searched").GetInt32();
+            status.Text = folders.Count == 0 ? "The index stays in memory until you close Fuzzy Finder." :
+                $"{count:N0} matches   ·   {searched:N0} searched   ·   {stage}";
+            ToolTipService.SetToolTip(status, $"{status.Text}\n{scanCounts[0].Text} files · {scanCounts[1].Text} folders · {scanCounts[2].Text} skipped · {errors} errors");
             issues.Text = string.Join("\n\n", data.GetProperty("issues").EnumerateArray().Select(x => x.GetString()));
-            if (issues.Text.Length == 0) issues.Text = "No read errors reported.";
+            if (issues.Text.Length == 0) issues.Text = folders.Count == 0 ? "Add a folder to check for read errors." : "No read errors reported.";
             page = data.GetProperty("page").GetInt32();
             pageSize = data.GetProperty("pageSize").GetInt32();
             shown = data.GetProperty("shown").GetInt32();
             int total = data.GetProperty("pages").GetInt32();
-            pages.Text = $"{page + 1} / {total}  ·  Top {data.GetProperty("shown")}";
+            int first = page * pageSize + 1;
+            int last = Math.Min(shown, first + pageSize - 1);
+            pages.Text = shown == 0 ? "" : $"{first:N0}–{last:N0} of {(count > shown ? "top " : "")}{shown:N0}";
+            previous.Visibility = next.Visibility = ShowIf(total > 1);
             previous.IsEnabled = page > 0;
             next.IsEnabled = page + 1 < total;
             int? focus = data.GetProperty("focus").ValueKind == JsonValueKind.Number ? data.GetProperty("focus").GetInt32() : null;
             pinned = focus.HasValue;
-            Render(data.GetProperty("items"), focus);
-            empty.Text = data.GetProperty("filterError").GetString() ?? (folders.Count == 0 ? "Add or drop local folders to start" :
-                busy ? "Searching…" : data.GetProperty("searched").GetInt32() == 0 ? "Nothing indexed. Review Folders for issues or ignore rules." :
-                "No matches. Try fewer letters.");
-            empty.Visibility = ShowIf(matches.Items.Count == 0);
+            var items = data.GetProperty("items");
+            if (items.GetArrayLength() > 0)
+            {
+                empty.Visibility = Visibility.Collapsed;
+                listing.Visibility = Visibility.Visible;
+            }
+            else if (data.GetProperty("filterError").GetString() is string error)
+                ShowEmpty("Check the filter pattern", error);
+            else if (folders.Count == 0) ShowStart();
+            else if (busy) ShowEmpty("Searching…", "Results appear as the index is searched.");
+            else if (searched == 0) ShowEmpty("Nothing indexed", "Review the scan issues and index rules in Folders.");
+            else ShowEmpty("No matching paths", "Try fewer letters, choose All items or clear the filters.");
+            Render(items, focus);
             if (busy) poll.Start();
         }
         catch (Exception error)
@@ -363,16 +468,27 @@ public sealed partial class MainWindow
             if (requestVersion != version || hostClosing) return;
             ShowScanActions(false);
             status.Text = error.Message;
-            empty.Text = "Check your folders and search filters.";
+            ToolTipService.SetToolTip(status, error.Message);
+            if (matches.Items.Count == 0) ShowEmpty("Search unavailable", "Check your folders and search filters.");
             scanning.Visibility = Visibility.Collapsed;
             throw;
         }
     }
 
+    private static Grid MatchLine(string rank, FrameworkElement content, string root, bool header = false)
+    {
+        var index = RustyUi.Cell(rank, numeric: true, muted: true);
+        var source = RustyUi.Cell(root, numeric: true, muted: true);
+        index.Width = source.Width = 38;
+        var row = Row(index, content, source);
+        row.Padding = new Thickness(4, header ? 4 : 6, 12, 6);
+        if (header) content.Margin = new Thickness(26, 0, 0, 0);
+        return row;
+    }
+
     private static TextBlock MarkedPath(JsonElement item, string relative)
     {
         var text = Caption("");
-        text.Inlines.Add(new Run { Text = $"#{item.GetProperty("root")}   " });
         var marks = item.GetProperty("marks").EnumerateArray().Select(x => x.GetInt32()).ToHashSet();
         int position = 0;
         var group = new StringBuilder();
@@ -417,14 +533,18 @@ public sealed partial class MainWindow
         for (int i = 0; i < ranked.Length; i++)
         {
             var hit = ranked[i];
-            var content = new StackPanel { Children = { Label(hit.Name), MarkedPath(rows[i], hit.Relative) } };
+            int rank = page * pageSize + i + 1;
+            var title = RustyUi.Cell(hit.Name);
+            title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            var name = new StackPanel { Spacing = 2, Children = { title, MarkedPath(rows[i], hit.Relative) } };
+            var content = Row(new FontIcon { Glyph = hit.Folder ? "\uE8B7" : "\uE8A5", FontSize = 16 }, name, new Grid());
             var row = new ListViewItem
             {
-                Tag = hit, Content = Row(new FontIcon { Glyph = hit.Folder ? "\uE8B7" : "\uE8A5" }, content, new Grid()),
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(5, 6, 5, 6),
+                Tag = hit, Content = MatchLine($"{rank:N0}", content, $"#{hit.RootNumber}"),
+                Style = StyleFor("ResultItem"), Padding = new Thickness(0)
             };
             ToolTipService.SetToolTip(row, hit.Path);
-            AutomationProperties.SetName(row, hit.Path);
+            AutomationProperties.SetName(row, $"Rank {rank}, {hit.Path}, root {hit.RootNumber}");
             row.DoubleTapped += async (_, _) => { matches.SelectedItem = row; await GuardAsync(Reveal); };
             var menu = new MenuFlyout();
             menu.Opening += (_, _) => matches.SelectedItem = row;
@@ -451,7 +571,8 @@ public sealed partial class MainWindow
         previewVersion++;
         sampleDelay.Stop();
         var hit = Selected;
-        sample.Text = "";
+        FitResults();
+        sample.Text = hit?.Folder == true ? "Use Reveal in Explorer to locate this folder." : "";
         selectedName.Text = hit?.Name ?? "Select a match";
         path.Text = hit?.Path ?? "";
         ToolTipService.SetToolTip(path, path.Text);
